@@ -52,3 +52,12 @@ accounting. Formatting runs after releasing the queue lock. An optional kernel
 diagnostic also reports allocation zones with expansion waiters and zone 50,
 including their expansion owners. These snapshots do not change admission or
 request retirement.
+
+The queue summary is four ordered records with a common nonzero snapshot number.
+The first carries command and byte totals with the power state, the second the slot
+counts and cumulative queue and controller times, the third the timeout and
+recovery counts, and the fourth the failure flags, saved controller registers and
+interrupt count. Only combine all four records from the same command. A busy
+queue reports a single busy marker with no counters. The sequence is assigned
+under the existing lock after a successful try-lock. The remaining link, clock
+and active request diagnostics follow the summary.

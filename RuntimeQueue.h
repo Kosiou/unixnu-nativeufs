@@ -106,6 +106,7 @@ struct UfsRuntimeQueue {
   bool forcePoll = false;
   uint32_t attaching = 0;
   uint64_t nextAttach = 0;
+  uint64_t snapshotSequence = 0;
   uint64_t interrupts = 0;
   uint64_t submitted = 0;
   uint64_t completed = 0;
@@ -973,6 +974,7 @@ struct UfsRequestSnapshot {
 };
 
 struct UfsQueueSnapshot {
+  uint64_t sequence;
   uint64_t submitted, completed, failed, admissionTimeouts;
   uint64_t queueTicks, hardwareTicks, readBytes, writeBytes, interrupts;
   uint64_t timeouts, aborted, abortFailures, lunResets;
@@ -1000,6 +1002,10 @@ extern "C" void native_ufs_dump_stats (void)
     return;
   }
   const uint64_t now = mach_absolute_time ();
+  snapshot.sequence = ++gQueue.snapshotSequence;
+  if (!snapshot.sequence) {
+    snapshot.sequence = ++gQueue.snapshotSequence;
+  }
   snapshot.submitted = gQueue.submitted;
   snapshot.completed = gQueue.completed;
   snapshot.failed = gQueue.failed;
@@ -1066,19 +1072,26 @@ extern "C" void native_ufs_dump_stats (void)
   uint64_t queueNs = 0, hardwareNs = 0;
   absolutetime_to_nanoseconds (snapshot.queueTicks, &queueNs);
   absolutetime_to_nanoseconds (snapshot.hardwareTicks, &hardwareNs);
-  IOLog ("NativeUfs: submitted=%llu completed=%llu failed=%llu read-bytes=%llu write-bytes=%llu "
-         "slots=%u normal=%u occupied=%u active=%u peak-active=%u IRQ=%u interrupts=%llu\n",
-    snapshot.submitted, snapshot.completed, snapshot.failed, snapshot.readBytes, snapshot.writeBytes,
-    snapshot.slots, snapshot.normalSlots, snapshot.occupied, snapshot.active, snapshot.peak,
-    snapshot.irq ? 1U : 0U, snapshot.interrupts);
-  IOLog ("NativeUfs: queue-us=%llu hardware-us=%llu admission-timeouts=%llu command-timeouts=%llu "
-         "aborted=%llu abort-failures=%llu lun-resets=%llu offline=%u barrier=%u recovering=%u write-error=%u "
-         "failure-IS=%x failure-DB=%x HCE-after-stop=%x\n",
-    queueNs / 1000, hardwareNs / 1000, snapshot.admissionTimeouts, snapshot.timeouts,
-    snapshot.aborted, snapshot.abortFailures, snapshot.lunResets,
+  // A full-width report would exceed the single-record kernel log limit.
+  // Keep each part under 240 bytes, including its sequence and terminating LF.
+  IOLog ("NativeUfs: snapshot=%llu part=1/4 submitted=%llu completed=%llu failed=%llu "
+         "read-bytes=%llu write-bytes=%llu power=%u\n",
+    snapshot.sequence, snapshot.submitted, snapshot.completed, snapshot.failed,
+    snapshot.readBytes, snapshot.writeBytes, snapshot.power);
+  IOLog ("NativeUfs: snapshot=%llu part=2/4 slots=%u normal=%u occupied=%u active=%u peak-active=%u "
+         "IRQ=%u queue-us=%llu hardware-us=%llu\n",
+    snapshot.sequence, snapshot.slots, snapshot.normalSlots, snapshot.occupied,
+    snapshot.active, snapshot.peak, snapshot.irq ? 1U : 0U, queueNs / 1000, hardwareNs / 1000);
+  IOLog ("NativeUfs: snapshot=%llu part=3/4 admission-timeouts=%llu command-timeouts=%llu "
+         "aborted=%llu abort-failures=%llu lun-resets=%llu\n",
+    snapshot.sequence, snapshot.admissionTimeouts, snapshot.timeouts,
+    snapshot.aborted, snapshot.abortFailures, snapshot.lunResets);
+  IOLog ("NativeUfs: snapshot=%llu part=4/4 offline=%u barrier=%u recovering=%u write-error=%u "
+         "failure-IS=%x failure-DB=%x HCE-after-stop=%x interrupts=%llu\n",
+    snapshot.sequence,
     snapshot.offline ? 1U : 0U, snapshot.barrier ? 1U : 0U,
     snapshot.recovering ? 1U : 0U, snapshot.writeError ? 1U : 0U,
-    snapshot.status, snapshot.doorbell, snapshot.hce);
+    snapshot.status, snapshot.doorbell, snapshot.hce, snapshot.interrupts);
   IOLog ("NativeUfs: link-valid=%x TXGEAR=%u RXGEAR=%u TXLANES=%u RXLANES=%u HSSERIES=%u PWRMODE=%x\n",
     snapshot.gearValid, snapshot.gear[0], snapshot.gear[1], snapshot.gear[2],
     snapshot.gear[3], snapshot.gear[4], snapshot.gear[5]);
