@@ -993,7 +993,17 @@ extern "C" void native_ufs_dump_stats (void)
   }
   UfsQueueSnapshot snapshot = {};
   IOInterruptState state = ml_set_interrupts_enabled (false);
-  if (!IOSimpleLockTryLock (gQueue.lock)) {
+  // The USB worker can race a short completion update. Give that owner
+  // time to finish without spinning with interrupts disabled. A caller
+  // that arrived with interrupts masked still gets just one attempt.
+  bool acquired = IOSimpleLockTryLock (gQueue.lock);
+  for (unsigned attempt = 0; !acquired && state && attempt < 16; ++attempt) {
+    ml_set_interrupts_enabled (state);
+    IODelay (2);
+    state = ml_set_interrupts_enabled (false);
+    acquired = IOSimpleLockTryLock (gQueue.lock);
+  }
+  if (!acquired) {
     ml_set_interrupts_enabled (state);
     IOLog ("NativeUfs: snapshot queue-lock-busy\n");
     if (native_zone_dump_expanders) {
